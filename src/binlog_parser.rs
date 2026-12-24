@@ -5,9 +5,9 @@ use crate::{
         delete_rows_event::DeleteRowsEvent, event_data::*, event_header::EventHeader,
         gtid_event::GtidEvent, previous_gtids_event::PreviousGtidsEvent, query_event::QueryEvent,
         rotate_event::RotateEvent, rows_query_event::RowsQueryEvent,
-        table_map_event::TableMapEvent, transaction_payload_event::TransactionPayloadEvent,
-        update_rows_event::UpdateRowsEvent, write_rows_event::WriteRowsEvent,
-        xa_prepare_event::XaPrepareEvent, xid_event::XidEvent,
+        table_map::table_metadata::signedness_includes_year, table_map_event::TableMapEvent,
+        transaction_payload_event::TransactionPayloadEvent, update_rows_event::UpdateRowsEvent,
+        write_rows_event::WriteRowsEvent, xa_prepare_event::XaPrepareEvent, xid_event::XidEvent,
     },
     event::{event_type::EventType, format_description_event::FormatDescriptionEvent},
 };
@@ -17,14 +17,24 @@ use std::{
     io::{Cursor, Read, Seek, SeekFrom},
 };
 
+#[derive(Default)]
 pub struct BinlogParser {
     pub checksum_length: u8,
     pub table_map_event_by_table_id: HashMap<u64, TableMapEvent>,
+    pub server_version: Option<String>,
 }
 
 const MAGIC_VALUE: [u8; 4] = [0xfeu8, 0x62, 0x69, 0x6e];
 
 impl BinlogParser {
+    pub fn new(checksum_length: u8) -> Self {
+        Self {
+            checksum_length,
+            table_map_event_by_table_id: HashMap::new(),
+            server_version: None,
+        }
+    }
+
     pub fn check_magic<S: Read + Seek>(&mut self, stream: &mut S) -> Result<(), BinlogError> {
         let mut magic = [0u8; 4];
         stream.read_exact(&mut magic)?;
@@ -80,6 +90,7 @@ impl BinlogParser {
             EventType::FormatDescription => {
                 let event_data = FormatDescriptionEvent::parse(&mut cursor, data_length)?;
                 self.checksum_length = event_data.checksum_type.get_length();
+                self.server_version = Some(event_data.server_version.clone());
                 Ok((header, EventData::FormatDescription(event_data)))
             }
 
@@ -98,7 +109,9 @@ impl BinlogParser {
             EventType::Query => Ok((header, EventData::Query(QueryEvent::parse(&mut cursor)?))),
 
             EventType::TableMap => {
-                let event_data = TableMapEvent::parse(&mut cursor)?;
+                let include_year = signedness_includes_year(self.server_version.as_deref());
+                let event_data =
+                    TableMapEvent::parse_with_signedness_year(&mut cursor, include_year)?;
                 self.table_map_event_by_table_id
                     .insert(event_data.table_id, event_data.clone());
                 Ok((header, EventData::TableMap(event_data)))
@@ -143,7 +156,10 @@ impl BinlogParser {
 
             EventType::TransactionPayload => Ok((
                 header,
-                EventData::TransactionPayload(TransactionPayloadEvent::parse(&mut cursor)?),
+                EventData::TransactionPayload(TransactionPayloadEvent::parse_with_server_version(
+                    &mut cursor,
+                    self.server_version.clone(),
+                )?),
             )),
 
             EventType::RowsQuery => Ok((
@@ -194,10 +210,7 @@ mod test {
             include_bytes!("../tests/parse_file_tests/mysql-bin.000084-compressed").as_slice(),
             include_bytes!("../tests/parse_file_tests/mysql-bin.000084-no-checksum").as_slice(),
         ] {
-            let new_parser = || BinlogParser {
-                checksum_length: 4,
-                table_map_event_by_table_id: HashMap::new(),
-            };
+            let new_parser = || BinlogParser::new(4);
             let mut reader = new_parser();
             let mut slice_reader = new_parser();
             let mut cursor = Cursor::new(file);
@@ -218,10 +231,7 @@ mod test {
 
     #[test]
     fn test_anonymous_gtid_and_non_gtid_events_keep_existing_behavior() {
-        let mut parser = BinlogParser {
-            checksum_length: 0,
-            table_map_event_by_table_id: HashMap::new(),
-        };
+        let mut parser = BinlogParser::new(0);
         for kind in [34, 27] {
             let mut event = vec![0; 19];
             event[4] = kind;
@@ -232,6 +242,90 @@ mod test {
                 assert!(matches!(data, EventData::NotSupported));
             } else {
                 assert!(matches!(data, EventData::HeartBeat));
+            }
+        }
+    }
+
+    fn build_event(event_type: u8, body: &[u8]) -> Vec<u8> {
+        let mut event = Vec::with_capacity(constants::EVENT_HEADER_LENGTH + body.len());
+        event.extend_from_slice(&0u32.to_le_bytes()); // timestamp
+        event.push(event_type);
+        event.extend_from_slice(&1u32.to_le_bytes()); // server_id
+        let event_length = (constants::EVENT_HEADER_LENGTH + body.len()) as u32;
+        event.extend_from_slice(&event_length.to_le_bytes());
+        event.extend_from_slice(&0u32.to_le_bytes()); // next_event_position
+        event.extend_from_slice(&0u16.to_le_bytes()); // event_flags
+        event.extend_from_slice(body);
+        event
+    }
+
+    fn build_format_description_event(server_version: &str) -> Vec<u8> {
+        let mut body = Vec::with_capacity(73);
+        body.extend_from_slice(&4u16.to_le_bytes()); // binlog_version
+        let mut version_buf = [0u8; 50];
+        let bytes = server_version.as_bytes();
+        version_buf[..bytes.len()].copy_from_slice(bytes);
+        body.extend_from_slice(&version_buf);
+        body.extend_from_slice(&0u32.to_le_bytes()); // create_timestamp
+        body.push(constants::EVENT_HEADER_LENGTH as u8);
+        // 15-byte post-header: offset 14 holds FormatDescription body length (72)
+        let mut post_header = [0u8; EventType::FormatDescription as usize];
+        post_header[EventType::FormatDescription as usize - 1] = 72;
+        body.extend_from_slice(&post_header);
+        body.push(0); // ChecksumType::None
+        build_event(EventType::FormatDescription as u8, &body)
+    }
+
+    fn build_table_map_event_with_signedness(signedness_byte: u8) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&[1, 0, 0, 0, 0, 0]); // table_id = 1 (6 bytes LE)
+        body.extend_from_slice(&0u16.to_le_bytes()); // flags
+        body.push(2); // db len
+        body.extend_from_slice(b"db\0");
+        body.push(2); // table len
+        body.extend_from_slice(b"tb\0");
+        body.push(3); // column_count = 3
+        body.extend_from_slice(&[13, 3, 3]); // YEAR, INT, INT
+        body.push(0); // metadata_length
+        body.push(0b0000_0111); // null_bits
+        body.extend_from_slice(&[1, 1, signedness_byte]); // SIGNEDNESS TLV
+        build_event(EventType::TableMap as u8, &body)
+    }
+
+    #[test]
+    fn test_table_map_signedness_year_follows_format_description_server_version() {
+        for (version, signedness_byte, expected) in [
+            ("8.0.18", 0b0100_0000, vec![None, Some(true), Some(false)]),
+            (
+                "8.0.22",
+                0b1010_0000,
+                vec![Some(false), Some(true), Some(false)],
+            ),
+        ] {
+            let mut parser = BinlogParser::new(0);
+            let fde = build_format_description_event(version);
+            let (_, data) = parser.next_slice(&fde).unwrap();
+            assert!(matches!(data, EventData::FormatDescription(_)));
+            assert!(parser
+                .server_version
+                .as_deref()
+                .unwrap()
+                .starts_with(version));
+
+            let tme = build_table_map_event_with_signedness(signedness_byte);
+            let (_, data) = parser.next_slice(&tme).unwrap();
+            match data {
+                EventData::TableMap(event) => {
+                    let actual: Vec<Option<bool>> = event
+                        .table_metadata
+                        .unwrap()
+                        .columns
+                        .iter()
+                        .map(|c| c.is_signed)
+                        .collect();
+                    assert_eq!(actual, expected, "version={version}");
+                }
+                other => panic!("expected TableMap event, got {other:?}"),
             }
         }
     }
