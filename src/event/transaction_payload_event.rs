@@ -17,6 +17,13 @@ pub struct TransactionPayloadEvent {
 
 impl TransactionPayloadEvent {
     pub fn parse(cursor: &mut Cursor<impl AsRef<[u8]>>) -> Result<Self, BinlogError> {
+        Self::parse_with_server_version(cursor, None)
+    }
+
+    pub(crate) fn parse_with_server_version(
+        cursor: &mut Cursor<impl AsRef<[u8]>>,
+        server_version: Option<String>,
+    ) -> Result<Self, BinlogError> {
         // refer: https://dev.mysql.com/doc/refman/8.0/en/binary-log-transaction-compression.html
         let (_compress_type, uncompressed_size) = Self::parse_meta(cursor)?;
 
@@ -29,6 +36,7 @@ impl TransactionPayloadEvent {
         let mut parser = BinlogParser {
             checksum_length: 0,
             table_map_event_by_table_id: HashMap::new(),
+            server_version,
         };
 
         // parse events in payload

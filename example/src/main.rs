@@ -1,4 +1,4 @@
-use std::{collections::HashMap, env, fs::File, time::Duration};
+use std::{env, fs::File, time::Duration};
 
 use futures::executor::block_on;
 use mysql_binlog_connector_rust::{
@@ -57,10 +57,7 @@ async fn parse_file() {
     let file_path = "path-to-binlog-file";
     let mut file = File::open(file_path).unwrap();
 
-    let mut parser = BinlogParser {
-        checksum_length: 4,
-        table_map_event_by_table_id: HashMap::new(),
-    };
+    let mut parser = BinlogParser::new(4);
 
     assert!(parser.check_magic(&mut file).is_ok());
     while let Ok((header, data)) = parser.next(&mut file) {

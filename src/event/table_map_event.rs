@@ -22,6 +22,13 @@ pub struct TableMapEvent {
 
 impl TableMapEvent {
     pub fn parse(cursor: &mut Cursor<impl AsRef<[u8]>>) -> Result<Self, BinlogError> {
+        Self::parse_with_signedness_year(cursor, true)
+    }
+
+    pub(crate) fn parse_with_signedness_year(
+        cursor: &mut Cursor<impl AsRef<[u8]>>,
+        include_year_in_signedness: bool,
+    ) -> Result<Self, BinlogError> {
         // refer: https://dev.mysql.com/doc/dev/mysql-server/latest/classbinary__log_1_1Table__map__event.html
         // table_id
         let table_id = cursor.read_u48::<LittleEndian>()?;
@@ -56,7 +63,12 @@ impl TableMapEvent {
         // table_metadata (MySQL 8.0.1+ and MariaDB 10.5+)
         let mut table_metadata = None;
         if cursor.available() > 0 {
-            table_metadata = Some(TableMetadata::parse(cursor, &column_types, &column_metas)?);
+            table_metadata = Some(TableMetadata::parse_with_signedness_year(
+                cursor,
+                &column_types,
+                &column_metas,
+                include_year_in_signedness,
+            )?);
         }
 
         Ok(Self {

@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod test {
     use std::{
-        collections::HashMap,
         env,
         fs::File,
         io::{ErrorKind, Seek},
@@ -20,10 +19,7 @@ mod test {
     #[test]
     fn test_bad_magic() {
         let mut file = open_file("/non-binlog");
-        let mut parser = BinlogParser {
-            checksum_length: 0,
-            table_map_event_by_table_id: HashMap::new(),
-        };
+        let mut parser = BinlogParser::new(0);
 
         let res = parser.check_magic(&mut file);
         assert!(res.is_err());
@@ -207,10 +203,7 @@ mod test {
 
     fn read_events(file_name: &str) -> Vec<(EventHeader, EventData)> {
         let mut file = open_file(file_name);
-        let mut parser = BinlogParser {
-            checksum_length: 4,
-            table_map_event_by_table_id: HashMap::new(),
-        };
+        let mut parser = BinlogParser::new(4);
         parser.check_magic(&mut file).unwrap();
         let length = file.metadata().unwrap().len();
         let mut events = Vec::new();
