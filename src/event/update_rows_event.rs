@@ -27,8 +27,14 @@ impl UpdateRowsEvent {
 
         let mut rows: Vec<(RowEvent, RowEvent)> = Vec::new();
         while cursor.available() > 0 {
+            let start_pos = cursor.position();
             let before = RowEvent::parse(cursor, table_map_event, &included_columns_before)?;
             let after = RowEvent::parse(cursor, table_map_event, &included_columns_after)?;
+            if cursor.position() == start_pos {
+                return Err(BinlogError::UnexpectedData(
+                    "row event parser did not advance cursor".into(),
+                ));
+            }
             rows.push((before, after));
         }
 
