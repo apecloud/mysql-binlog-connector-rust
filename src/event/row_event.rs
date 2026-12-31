@@ -235,7 +235,9 @@ mod tests {
         let mut cursor = Cursor::new(payload);
 
         let err = WriteRowsEvent::parse(&mut cursor, &mut table_maps, 1).unwrap_err();
-        assert!(matches!(err, BinlogError::UnexpectedData(_)));
+        assert!(
+            matches!(err, BinlogError::UnexpectedData(msg) if msg.contains("(table_id=1, table=test_db.test_table)"))
+        );
     }
 
     #[test]
@@ -245,7 +247,9 @@ mod tests {
         let mut cursor = Cursor::new(payload);
 
         let err = DeleteRowsEvent::parse(&mut cursor, &mut table_maps, 1).unwrap_err();
-        assert!(matches!(err, BinlogError::UnexpectedData(_)));
+        assert!(
+            matches!(err, BinlogError::UnexpectedData(msg) if msg.contains("(table_id=1, table=test_db.test_table)"))
+        );
     }
 
     #[test]
@@ -258,7 +262,9 @@ mod tests {
         let mut cursor = Cursor::new(payload);
 
         let err = UpdateRowsEvent::parse(&mut cursor, &mut table_maps, 1).unwrap_err();
-        assert!(matches!(err, BinlogError::UnexpectedData(_)));
+        assert!(
+            matches!(err, BinlogError::UnexpectedData(msg) if msg.contains("(table_id=1, table=test_db.test_table)"))
+        );
     }
 
     #[test]

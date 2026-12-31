@@ -28,9 +28,10 @@ impl DeleteRowsEvent {
             let start_pos = cursor.position();
             let row = RowEvent::parse(cursor, table_map_event, &included_columns)?;
             if cursor.position() == start_pos {
-                return Err(BinlogError::UnexpectedData(
-                    "row event parser did not advance cursor".into(),
-                ));
+                return Err(BinlogError::UnexpectedData(format!(
+                    "row event parser did not advance cursor (table_id={table_id}, table={}.{})",
+                    table_map_event.database_name, table_map_event.table_name
+                )));
             }
             rows.push(row);
         }
