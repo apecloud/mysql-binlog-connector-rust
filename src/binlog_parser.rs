@@ -30,8 +30,7 @@ impl BinlogParser {
     pub fn new(checksum_length: u8) -> Self {
         Self {
             checksum_length,
-            table_map_event_by_table_id: HashMap::new(),
-            server_version: None,
+            ..Default::default()
         }
     }
 

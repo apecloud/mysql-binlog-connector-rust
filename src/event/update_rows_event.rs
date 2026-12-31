@@ -31,9 +31,10 @@ impl UpdateRowsEvent {
             let before = RowEvent::parse(cursor, table_map_event, &included_columns_before)?;
             let after = RowEvent::parse(cursor, table_map_event, &included_columns_after)?;
             if cursor.position() == start_pos {
-                return Err(BinlogError::UnexpectedData(
-                    "row event parser did not advance cursor".into(),
-                ));
+                return Err(BinlogError::UnexpectedData(format!(
+                    "row event parser did not advance cursor (table_id={table_id}, table={}.{})",
+                    table_map_event.database_name, table_map_event.table_name
+                )));
             }
             rows.push((before, after));
         }
